@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>TunnelGuessr</title>
+<style>
+  :root{--bg:#0b1220;--card:#131c2e;--line:#22304a;--txt:#e6edf7;--mut:#8a9ab3;--acc:#38bdf8;--ok:#22c55e;--gold:#facc15;--bad:#f87171}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font-family:-apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding:16px;padding-bottom:40px;max-width:760px;margin:auto;-webkit-user-select:none;user-select:none}
+  h1{font-size:24px}
+  h1 span{color:var(--acc)}
+  .sub{color:var(--mut);font-size:14px;margin:4px 0 16px;line-height:1.45}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  .btn{background:var(--acc);color:#04121f;border:0;border-radius:12px;padding:14px 16px;font-size:16px;font-weight:700;cursor:pointer;width:100%}
+  .btn:disabled{opacity:.35;cursor:default}
+  .btn.sec{background:#1d2a42;color:var(--txt);font-weight:500}
+  .diff{display:grid;gap:8px}
+  .diff button{background:#0b1424;border:1px solid var(--line);color:var(--txt);border-radius:12px;padding:12px;text-align:left;cursor:pointer;font-size:15px}
+  .diff button b{display:block;font-size:16px;margin-bottom:2px}
+  .diff button small{color:var(--mut)}
+  .diff button.on{border-color:var(--acc);background:#0f2a3f}
+  .hud{display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--mut);margin-bottom:10px}
+  .hud b{color:var(--txt);font-size:18px}
+  .train{display:inline-block;background:#1d2a42;border-radius:999px;padding:4px 10px;font-size:13px;margin-bottom:10px}
+  .clue{background:#0b1424;border-left:3px solid var(--acc);border-radius:8px;padding:10px 12px;margin-bottom:8px;font-size:15px;line-height:1.4}
+  canvas{width:100%;height:230px;display:block;border-radius:10px;background:#0b1424;touch-action:none;cursor:crosshair}
+  .hint{font-size:12px;color:var(--mut);margin-top:8px;text-align:center}
+  .result{text-align:center}
+  .pts{font-size:40px;font-weight:800;color:var(--gold)}
+  .meter{height:10px;background:#0b1424;border-radius:99px;overflow:hidden;margin:10px 0}
+  .meter i{display:block;height:100%;background:linear-gradient(90deg,var(--bad),var(--gold),var(--ok))}
+  table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}
+  td{padding:7px 4px;border-bottom:1px solid var(--line)}
+  td:last-child{text-align:right;font-weight:600}
+  .hidden{display:none}
+  .best{color:var(--gold);font-size:14px;margin-top:8px}
+</style>
+</head>
+<body>
+
+<!-- ÉCRAN D'ACCUEIL -->
+<section id="home">
+  <h1>🚆 Tunnel<span>Guessr</span></h1>
+  <p class="sub">Un train traverse le tunnel sous la Manche. À partir des indices, place-le sur la coupe du tunnel. Plus tu es proche, plus tu marques de points : jusqu'à <b>5 000</b> par manche, sur 5 manches.</p>
+  <div class="card">
+    <div class="diff" id="diff">
+      <button data-d="facile" class="on"><b>🟢 Facile</b><small>Temps de trajet ou distance restante, plus la zone.</small></button>
+      <button data-d="moyen"><b>🟠 Moyen</b><small>Deux indices indirects : frontière, profondeur, côtes…</small></button>
+      <button data-d="difficile"><b>🔴 Difficile</b><small>Un seul indice, parfois ambigu. Le km 0 n'est plus indiqué.</small></button>
+    </div>
+    <div class="best" id="bestTxt"></div>
+  </div>
+  <button class="btn" id="play">Jouer</button>
+</section>
+
+<!-- ÉCRAN DE JEU -->
+<section id="game" class="hidden">
+  <div class="hud"><span>Manche <b id="rnd">1</b>/5</span><span>Score <b id="score">0</b></span></div>
+  <div class="card">
+    <div class="train" id="trainInfo"></div>
+    <div id="clues"></div>
+  </div>
+  <div class="card">
+    <canvas id="cv"></canvas>
+    <p class="hint" id="cvHint">Touche la coupe du tunnel pour placer ta réponse (tu peux la faire glisser).</p>
+  </div>
+  <div class="card result hidden" id="res">
+    <div class="pts" id="resPts">0</div>
+    <div class="meter"><i id="resBar"></i></div>
+    <div id="resTxt"></div>
+  </div>
+  <button class="btn" id="action" disabled>Valider</button>
+</section>
+
+<!-- ÉCRAN DE FIN -->
+<section id="end" class="hidden">
+  <h1>Partie terminée</h1>
+  <div class="card result">
+    <div class="pts" id="endPts">0</div>
+    <div style="color:var(--mut)">sur 25 000 points</div>
+    <div style="margin-top:8px;font-size:18px" id="endRank"></div>
+    <div class="best" id="endBest"></div>
+    <table id="endTable"></table>
+  </div>
+  <button class="btn" id="again">Rejouer</button>
+  <div style="height:8px"></div>
+  <button class="btn sec" id="menu">Changer de difficulté</button>
+</section>
+
+<script>
+// ===== Données (km mesurés depuis le portail anglais de Folkestone) =====
+const LEN = 50.45, UK_COAST = 9.3, FR_COAST = 47.2, BORDER = 28.2, MAX_DEPTH = 115;
+const TRAINS = [
+  { name: "Eurostar", dur: 19 },
+  { name: "Le Shuttle", dur: 22 }
+];
+const ROUNDS = 5, MAXPTS = 5000;
+
+const $ = id => document.getElementById(id);
+let diff = "facile", round = 0, total = 0, cur = null, guess = null, revealed = false, history = [];
+
+// ===== Utilitaires =====
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const fmtKm = n => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 });
+const mmss = s => { s = Math.round(s); return Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0") + " s"; };
+function depthAt(x){
+  if (x <= UK_COAST) return 40 * (x / UK_COAST);
+  if (x >= FR_COAST) return 40 * ((LEN - x) / (LEN - FR_COAST));
+  return 40 + (MAX_DEPTH - 40) * Math.sin(Math.PI * (x - UK_COAST) / (FR_COAST - UK_COAST));
+}
+function bestGet(){ try { return JSON.parse(localStorage.getItem("tunnelGuessrBest")) || {}; } catch(e){ return {}; } }
+function bestSet(b){ try { localStorage.setItem("tunnelGuessrBest", JSON.stringify(b)); } catch(e){} }
+
+// ===== Génération des indices =====
+// x = position depuis Folkestone ; dir = "UK" (vers l'Angleterre) ou "FR" (vers la France)
+function makeRound(){
+  const x = rnd(0.8, LEN - 0.8);
+  const dir = Math.random() < .5 ? "UK" : "FR";
+  const train = pick(TRAINS);
+  const done = dir === "FR" ? x : LEN - x;           // km parcourus depuis l'entrée
+  const elapsed = done / LEN * train.dur * 60;        // secondes
+  const remaining = train.dur * 60 - elapsed;
+  const depth = Math.round(depthAt(x) / 5) * 5;
+  const underSea = x > UK_COAST && x < FR_COAST;
+  const side = x < BORDER ? "anglais" : "français";
+  const zone = underSea ? `🌊 Tu es sous la Manche, côté ${side}.`
+                        : (x < UK_COAST ? "🇬🇧 Tu es encore sous la terre anglaise (Kent)." : "🇫🇷 Tu es sous la terre française (Pas-de-Calais).");
+
+  // Distance à la frontière, devant ou derrière
+  const toBorder = (dir === "FR" ? BORDER - x : x - BORDER);
+  const borderClue = Math.abs(toBorder) < 0.5 ? "🛂 Ton téléphone vient de changer d'opérateur : vous passez la frontière !"
+    : toBorder > 0 ? `🛂 La frontière franco-britannique est environ ${fmtKm(Math.round(toBorder * 2) / 2)} km devant toi.`
+                   : `🛂 Vous avez passé la frontière il y a environ ${fmtKm(Math.round(-toBorder * 2) / 2)} km.`;
+
+  // Côte quittée / à venir
+  const entryCoast = dir === "FR" ? UK_COAST : FR_COAST;
+  const exitCoast  = dir === "FR" ? FR_COAST : UK_COAST;
+  const pastEntry = dir === "FR" ? x - entryCoast : entryCoast - x;
+  const toExit    = dir === "FR" ? exitCoast - x : x - exitCoast;
+  const entryName = dir === "FR" ? "anglaise" : "française";
+  const exitName  = dir === "FR" ? "française" : "anglaise";
+  let coastClue;
+  if (pastEntry < 0) coastClue = `⛰️ Vous n'êtes pas encore sous la mer : la côte ${entryName} est à ~${fmtKm(Math.round(-pastEntry))} km.`;
+  else if (toExit > 0) coastClue = pick([
+    `🌊 Vous êtes sous la mer depuis ~${fmtKm(Math.round(pastEntry))} km.`,
+    `🌊 Encore ~${fmtKm(Math.round(toExit))} km sous la mer avant la côte ${exitName}.`
+  ]);
+  else coastClue = `⛰️ La mer est derrière vous depuis ~${fmtKm(Math.round(-toExit * 2) / 2)} km.`;
+
+  const C = {
+    elapsed: `⏱️ Le train est entré dans le tunnel il y a ${mmss(elapsed)}.`,
+    remaining: `📢 Le conducteur annonce la sortie du tunnel dans ${mmss(remaining)}.`,
+    kmLeft: `📍 Il reste environ ${fmtKm(Math.round(LEN - done))} km avant la sortie.`,
+    depth: `📉 Profondeur estimée : environ ${depth} m sous le niveau de la mer.`,
+    zone, border: borderClue, coast: coastClue
+  };
+
+  let clues;
+  if (diff === "facile") clues = [pick([C.elapsed, C.remaining, C.kmLeft]), C.zone];
+  else if (diff === "moyen") {
+    const pool = [C.border, C.coast, C.depth, C.remaining, C.elapsed];
+    const a = pick(pool.slice(0, 3));
+    let b; do { b = pick(pool); } while (b === a);
+    clues = [a, b];
+  } else clues = [pick([C.border, C.coast, C.depth + " " + (underSea ? "" : "(pas sous la mer)"), C.elapsed])];
+
+  return { x, dir, train, clues };
+}
+
+// ===== Écrans =====
+document.querySelectorAll("#diff button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#diff button").forEach(z => z.classList.remove("on"));
+  b.classList.add("on"); diff = b.dataset.d; showBest();
+});
+function showBest(){ const b = bestGet()[diff]; $("bestTxt").textContent = b ? `🏆 Record en ${diff} : ${b.toLocaleString("fr-FR")} pts` : ""; }
+$("play").onclick = startGame;
+$("again").onclick = startGame;
+$("menu").onclick = () => { show("home"); showBest(); };
+function show(id){ ["home","game","end"].forEach(s => $(s).classList.toggle("hidden", s !== id)); scrollTo(0,0); }
+
+function startGame(){ round = 0; total = 0; history = []; show("game"); resize(); nextRound(); }
+
+function nextRound(){
+  round++; cur = makeRound(); guess = null; revealed = false;
+  $("rnd").textContent = round; $("score").textContent = total.toLocaleString("fr-FR");
+  const arrow = cur.dir === "FR" ? "🇬🇧 → 🇫🇷" : "🇫🇷 → 🇬🇧";
+  $("trainInfo").textContent = `${cur.train.name} · ${arrow} · traversée ≈ ${cur.train.dur} min`;
+  $("clues").innerHTML = cur.clues.map(c => `<div class="clue">${c}</div>`).join("");
+  $("res").classList.add("hidden");
+  $("action").textContent = "Valider"; $("action").disabled = true;
+  $("cvHint").textContent = "Touche la coupe du tunnel pour placer ta réponse (tu peux la faire glisser).";
+  draw();
+}
+
+$("action").onclick = () => {
+  if (!revealed) {
+    if (guess === null) return;
+    revealed = true;
+    const err = Math.abs(guess - cur.x);
+    const pts = err < 0.25 ? MAXPTS : Math.round(MAXPTS * Math.exp(-err / 4));
+    total += pts; history.push({ err, pts });
+    $("score").textContent = total.toLocaleString("fr-FR");
+    $("resPts").textContent = "+" + pts.toLocaleString("fr-FR");
+    $("resBar").style.width = (pts / MAXPTS * 100) + "%";
+    const msg = err < 0.25 ? "🎯 Parfait !" : err < 1 ? "🔥 Excellent !" : err < 3 ? "👍 Bien vu" : err < 8 ? "😅 Pas loin" : "🙈 Raté";
+    $("resTxt").innerHTML = `${msg}<br><span style="color:var(--mut)">Écart : ${err < 1 ? Math.round(err * 1000) + " m" : fmtKm(err) + " km"}</span>`;
+    $("res").classList.remove("hidden");
+    $("action").textContent = round < ROUNDS ? "Manche suivante" : "Voir le résultat";
+    $("cvHint").textContent = "⚪ ta réponse · 🔵 vraie position du train";
+    draw();
+  } else if (round < ROUNDS) nextRound();
+  else endGame();
+};
+
+function endGame(){
+  show("end");
+  $("endPts").textContent = total.toLocaleString("fr-FR");
+  const r = total >= 22000 ? "🏆 Conducteur Eurotunnel certifié" : total >= 17000 ? "🥇 Habitué de la traversée"
+          : total >= 11000 ? "🥈 Voyageur attentif" : total >= 5000 ? "🥉 Touriste un peu perdu" : "🐟 Tu étais dans le ferry ?";
+  $("endRank").textContent = r;
+  const b = bestGet(); const prev = b[diff] || 0;
+  if (total > prev) { b[diff] = total; bestSet(b); $("endBest").textContent = "🎉 Nouveau record en " + diff + " !"; }
+  else $("endBest").textContent = `Record en ${diff} : ${prev.toLocaleString("fr-FR")} pts`;
+  $("endTable").innerHTML = history.map((h, i) =>
+    `<tr><td>Manche ${i + 1}</td><td style="color:var(--mut);text-align:right">${h.err < 1 ? Math.round(h.err * 1000) + " m" : fmtKm(h.err) + " km"}</td><td>${h.pts.toLocaleString("fr-FR")}</td></tr>`).join("");
+}
+
+// ===== Carte / coupe du tunnel (Angleterre à gauche, France à droite) =====
+const cv = $("cv"), ctx = cv.getContext("2d");
+let W = 0, H = 0; const PAD = 18;
+function resize(){ const r = devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight; cv.width = W * r; cv.height = H * r; ctx.setTransform(r,0,0,r,0,0); }
+addEventListener("resize", () => { if (!$("game").classList.contains("hidden")) { resize(); draw(); } });
+const sx = km => PAD + km / LEN * (W - 2 * PAD);
+const kmFromX = px => Math.min(LEN, Math.max(0, (px - PAD) / (W - 2 * PAD) * LEN));
+const SEA = 62;
+const sy = d => SEA + 14 + d / MAX_DEPTH * (H - SEA - 50);
+
+function tunnelPath(a, b){
+  ctx.beginPath();
+  for (let k = 0; k <= 160; k++){ const km = a + (b - a) * k / 160; const X = sx(km), Y = sy(depthAt(km)); k ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }
+}
+
+function draw(){
+  if (!W) return;
+  ctx.clearRect(0, 0, W, H);
+  // ciel / mer / terre
+  ctx.fillStyle = "#0e3a60"; ctx.fillRect(sx(UK_COAST), 30, sx(FR_COAST) - sx(UK_COAST), SEA - 30);
+  ctx.fillStyle = "#3b2f22";
+  ctx.beginPath(); ctx.moveTo(0, 24); ctx.lineTo(sx(UK_COAST), 24); ctx.lineTo(sx(UK_COAST), SEA);
+  ctx.lineTo(sx(FR_COAST), SEA); ctx.lineTo(sx(FR_COAST), 24); ctx.lineTo(W, 24); ctx.lineTo(W, H - 22); ctx.lineTo(0, H - 22); ctx.closePath(); ctx.fill();
+
+  ctx.font = "12px system-ui"; ctx.textAlign = "center";
+  ctx.fillStyle = "#93c5fd"; ctx.fillText("La Manche", (sx(UK_COAST) + sx(FR_COAST)) / 2, 50);
+  ctx.fillStyle = "#cbd5e1";
+  ctx.textAlign = "left";  ctx.fillText("🇬🇧 Folkestone", 4, 16);
+  ctx.textAlign = "right"; ctx.fillText("Coquelles 🇫🇷", W - 4, 16);
+
+  // frontière
+  ctx.setLineDash([3, 4]); ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(sx(BORDER), 26); ctx.lineTo(sx(BORDER), H - 24); ctx.stroke(); ctx.setLineDash([]);
+
+  // graduations km
+  ctx.fillStyle = "#64748b"; ctx.textAlign = "center"; ctx.font = "10px system-ui";
+  for (let k = 0; k <= 50; k += 10){
+    ctx.fillRect(sx(k) - .5, H - 22, 1, 5);
+    if (diff !== "difficile") ctx.fillText(k + " km", sx(k), H - 6);
+  }
+
+  // tunnel
+  ctx.lineCap = "round"; ctx.strokeStyle = "#64748b"; ctx.lineWidth = 8; tunnelPath(0, LEN); ctx.stroke();
+  ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 2; tunnelPath(0, LEN); ctx.stroke();
+
+  if (revealed && guess !== null){
+    // segment d'erreur
+    ctx.strokeStyle = "#facc15"; ctx.lineWidth = 4; tunnelPath(Math.min(guess, cur.x), Math.max(guess, cur.x)); ctx.stroke();
+    dot(cur.x, "#38bdf8", "🚆");
+  }
+  if (guess !== null) dot(guess, "#ffffff", revealed ? "toi" : "?");
+}
+
+function dot(km, color, label){
+  const X = sx(km), Y = sy(depthAt(km));
+  ctx.fillStyle = color + "40"; ctx.beginPath(); ctx.arc(X, Y, 14, 0, 7); ctx.fill();
+  ctx.fillStyle = color; ctx.beginPath(); ctx.arc(X, Y, 7, 0, 7); ctx.fill();
+  ctx.font = "12px system-ui"; ctx.textAlign = "center"; ctx.fillStyle = "#fff";
+  ctx.fillText(label, X, Y + 28);
+}
+
+// placement de la réponse
+let dragging = false;
+function place(e){
+  if (revealed) return;
+  const r = cv.getBoundingClientRect();
+  guess = kmFromX(e.clientX - r.left);
+  $("action").disabled = false; draw();
+}
+cv.addEventListener("pointerdown", e => { dragging = true; cv.setPointerCapture(e.pointerId); place(e); });
+cv.addEventListener("pointermove", e => { if (dragging) place(e); });
+cv.addEventListener("pointerup",   () => dragging = false);
+cv.addEventListener("pointercancel", () => dragging = false);
+
+showBest();
+</script>
+</body>
+</html>
